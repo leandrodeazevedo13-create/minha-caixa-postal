@@ -1,0 +1,21 @@
+{
+  "name": "Minha Caixa Postal — Portaria",
+  "short_name": "Portaria",
+  "start_url": "/?tela=portaria",
+  "display": "standalone",
+  "background_color": "#0f0f0f",
+  "theme_color": "#1e5eff",
+  "icons": [
+    {
+      "src": "/icon-portaria-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-portaria-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

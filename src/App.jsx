@@ -12,9 +12,8 @@ import {
 } from './store.jsx'
 
 export default function App() {
-  const [tela, setTela] = useState(() => { try { const t = new URLSearchParams(window.location.search).get('tela'); return (t==='morador'||t==='portaria'||t==='inicio') ? t : 'portaria' } catch(e){ return 'portaria' } })
-  const telaDaURL = true
-  const [travadoMorador] = useState(() => { try { return new URLSearchParams(window.location.search).get('tela') === 'morador' } catch (e) { return false } })
+  const [tela, setTela] = useState(()=>{ try{ const v=new URLSearchParams(window.location.search).get('tela'); if(v==='morador'||v==='portaria'||v==='inicio') return v; const salvo=localStorage.getItem('mcp_tela'); if(salvo==='morador'||salvo==='portaria'||salvo==='inicio') return salvo; return 'portaria' }catch(e){ return 'portaria' } })
+  const primeiroRender = useRef(true)
   const [moradores, setMoradores] = useState([])
   const [encomendas, setEncomendas] = useState([])
   const [ruas, setRuas] = useState(RUAS_INICIAIS)
@@ -24,19 +23,49 @@ export default function App() {
   const [config, setConfig] = useState({ horarioInicio:'08:00', horarioFim:'18:00', descanso:'5 min', chatLigado:true, mensagem:'Olá [Nome], chegou uma encomenda da [Empresa] para você! Casa [Casa] - Código [CodigoArm] - Palavra-chave: [PalavraChave] - Retirada das [Inicio] às [Fim] - [Link]' })
   const [carregando, setCarregando] = useState(true)
   const [erroFirebase, setErroFirebase] = useState('')
-
-  // 1) Le ?tela=morador da URL quando abre - sem isso o link sempre caia na Portaria
+  // --- Ícone vivo: badge no ícone instalado + favicon da aba + título ---
+  // Firestore onSnapshot já é tempo real (<1s). Isso aqui é só o reflexo visual:
+  // tem encomenda = bandeirinha pra cima + badge com a quantidade. Sem encomenda = bandeirinha pra baixo.
+  const aguardandoTotal = encomendas.filter((e) => e.status === 'aguardando').length
   useEffect(() => {
     try {
-      const t = new URLSearchParams(window.location.search).get('tela')
-      if (t === 'morador') setTela('morador')
-      if (t === 'portaria') setTela('portaria')
-      if (t === 'inicio') setTela('inicio')
+      const ehMorador = tela === 'morador' || new URLSearchParams(window.location.search).get('tela') === 'morador'
+      const tituloBase = ehMorador ? 'Minha Caixa Postal — Morador' : 'Minha Caixa Postal — Portaria'
+      document.title = aguardandoTotal > 0 ? `(${aguardandoTotal}) 📦 ${tituloBase}` : tituloBase
+      // Badge no ícone instalado (Android/Chrome). iPhone ignora, mas não quebra.
+      if ('setAppBadge' in navigator) {
+        if (aguardandoTotal > 0) navigator.setAppBadge(aguardandoTotal)
+        else if ('clearAppBadge' in navigator) navigator.clearAppBadge()
+      }
+      // Ícone por tela: morador = casinha laranja, portaria = guarita azul
+      // Troca o manifest também, pra cada um instalar o app com o ícone certo
+      let link = document.querySelector("link[rel~='icon']")
+      if (!link) { link = document.createElement('link'); link.rel = 'icon'; link.type = 'image/png'; document.head.appendChild(link) }
+      link.href = ehMorador ? '/icon-morador-192.png' : '/icon-portaria-192.png'
+      let man = document.querySelector("link[rel='manifest']")
+      if (man) man.href = ehMorador ? '/manifest-morador.webmanifest' : '/manifest-portaria.webmanifest'
     } catch (e) {}
+  }, [aguardandoTotal, tela])
+  // --- Atualização automática de segurança (fallback do tempo real) ---
+  // O onSnapshot já atualiza na hora. Esse intervalo de 5s é só rede de segurança:
+  // se a aba ficou em segundo plano / internet caiu e voltou, força o navegador a
+  // revalidar o manifest + checar se tem versão nova do app instalada.
+  useEffect(() => {
+    const t = setInterval(() => {
+      try {
+        if (document.visibilityState === 'visible' && navigator.onLine) {
+          fetch('/manifest.webmanifest', { cache: 'no-cache' }).catch(() => {})
+        }
+      } catch (e) {}
+    }, 5000)
+    const aoVoltar = () => { try { if (document.visibilityState === 'visible') window.dispatchEvent(new Event('mcp-precisa-atualizar')) } catch (e) {} }
+    document.addEventListener('visibilitychange', aoVoltar)
+    window.addEventListener('online', aoVoltar)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', aoVoltar); window.removeEventListener('online', aoVoltar) }
   }, [])
 
   // Mantem URL + localStorage em sync com a tela (pra o Portaria.jsx nao brigar)
-  const primeiroRender = useRef(true)
+  // Pula a 1a montagem: senao ele reescrevia ?tela=morador para ?tela=portaria antes de ler
   useEffect(() => {
     if (primeiroRender.current) { primeiroRender.current = false; return }
     try {
@@ -236,8 +265,7 @@ export default function App() {
     telaMorador: tela === 'morador',
   }
 
-  if (tela === 'morador') return <Morador {...propsComuns} onVoltar={() => {}} voltar={() => {}} onIrParaPortaria={() => {}} />
-  if (tela === 'inicio' && travadoMorador) return <Morador {...propsComuns} onVoltar={() => {}} voltar={() => {}} onIrParaPortaria={() => {}} />
+  if (tela === 'morador') return <Morador {...propsComuns} />
   if (tela === 'inicio') {
     return (
       <div style={{ padding: 40, background: '#111', color: '#fff', minHeight: '100vh' }}>
