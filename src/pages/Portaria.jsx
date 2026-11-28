@@ -1,3 +1,4 @@
+import { lerEtiquetaComIA, gerarCodigoArmario, abrirWhatsApp } from '../ia-armario.js'
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { EMPRESAS } from '../store.jsx'
 const MODO_LABEL = { codigo:'Palavra-chave', assinatura:'Assina + Foto', presencial:'Presencial', justica:'Formulário Justiça' }
