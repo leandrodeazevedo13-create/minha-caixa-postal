@@ -38,6 +38,12 @@ export default function Portaria(props){
   const [tamanho,setTamanho]=useState('P')
   const [codigoArm,setCodigoArm]=useState('')
   const [foto,setFoto]=useState('')
+  const [lendoIA,setLendoIA]=useState(false)
+  const [iaMsg,setIaMsg]=useState('')
+  const [campoFaltando,setCampoFaltando]=useState({})
+  const [localGuardar,setLocalGuardar]=useState('portaria')
+  const [portinha,setPortinha]=useState('03')
+  const [codigoArmario,setCodigoArmario]=useState('')
   const [msg,setMsg]=useState('')
   useEffect(()=>{ if(!msg) return; const t=setTimeout(()=>setMsg(''),4000); return ()=>clearTimeout(t) },[msg])
   const [descanso,setDescanso]=useState(()=>{ try{ const q=new URLSearchParams(window.location.search); return q.get('tv')==='1' || q.get('modo')==='tv' }catch(e){ return false } })
@@ -178,6 +184,29 @@ export default function Portaria(props){
   const trocarTamanho=(n)=>{ setTamanho(n); setCodigoArm(gerarCodigoArm(tipoArm,n)) }
   const gerarFotoComCodigo=(codArmFinal,nomeMorador,casaMorador)=>{ try{ const canvas=document.createElement('canvas'); canvas.width=800; canvas.height=500; const ctx=canvas.getContext('2d'); ctx.fillStyle='#1e5eff'; ctx.fillRect(0,0,800,500); ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.font='900 90px Arial'; ctx.fillText(codArmFinal,400,210); ctx.font='700 36px Arial'; ctx.fillText(nomeMorador,400,300); ctx.font='500 28px Arial'; ctx.fillText('Casa '+casaMorador+' • Sem foto - código no lugar da foto',400,350); ctx.font='500 22px Arial'; ctx.fillStyle='#cfe0ff'; ctx.fillText('Minha Caixa Postal • Ubatuba Country',400,430); return canvas.toDataURL('image/png') }catch(e){ return '' } }
   const lerFotoArquivo=(file, cb)=>{ if(!file) return; const url=URL.createObjectURL(file); const img=new Image(); img.onload=()=>{ try{ const max=1200; let w=img.naturalWidth||img.width, h=img.naturalHeight||img.height; const escala=Math.min(1, max/Math.max(w,h)); w=Math.round(w*escala); h=Math.round(h*escala); const canvas=document.createElement('canvas'); canvas.width=w; canvas.height=h; const ctx=canvas.getContext('2d'); ctx.drawImage(img,0,0,w,h); URL.revokeObjectURL(url); const out=canvas.toDataURL('image/jpeg',0.82); cb(out); setMsg('Foto adicionada (comprimida, sem perder qualidade)') }catch(e){ URL.revokeObjectURL(url); const r=new FileReader(); r.onload=()=>{ cb(r.result); setMsg('Foto adicionada') }; r.readAsDataURL(file) } }; img.onerror=()=>{ URL.revokeObjectURL(url); const r=new FileReader(); r.onload=()=>{ cb(r.result); setMsg('Foto adicionada') }; r.readAsDataURL(file) }; img.src=url }
+
+  const aoFotoIA = async (base64) => {
+    setFoto(base64); setIaMsg('');
+    if(!base64) return;
+    setLendoIA(true); setIaMsg('🤖 IA lendo etiqueta...');
+    try{
+      const r = await lerEtiquetaComIA(base64);
+      if(r && !r.erro){
+        const falt = {};
+        if(r.nome) setBusca(r.nome); else falt.nome=true;
+        if(r.empresa) setEmpresa(r.empresa); else falt.empresa=true;
+        if(r.rastreio) setCodigo(r.rastreio); else falt.rastreio=true;
+        if(r.tipo) setTipoArm(r.tipo.includes('Envelope')?'Carta / Talão / Envelope':r.tipo);
+        // tenta achar morador pelo nome lido
+        if(r.nome){ const ach=(dados.moradores||[]).find(m=>(m.nome||'').toLowerCase().includes(String(r.nome).toLowerCase().split(' ')[0])); if(ach) selecionarMorador(ach); else falt.morador=true; }
+        setCampoFaltando(falt);
+        setIaMsg(Object.keys(falt).length? '⚠️ IA leu, mas campo amarelo piscando = completa na mão' : '✅ IA preencheu tudo!');
+      } else if(r && r.erro==='SEM_CHAVE'){ setIaMsg('⚠️ Sem chave Gemini no .env — preenche na mão'); }
+      else setIaMsg('⚠️ IA não conseguiu ler — preenche na mão, campo vai piscar');
+    }catch(e){ setIaMsg('⚠️ Erro da IA — preenche na mão'); }
+    setLendoIA(false);
+  }
+  const escolherArmario = (port) => { setPortinha(port); if(!codigoArmario) setCodigoArmario(gerarCodigoArmario()); }
   const adicionarPorteiro=()=>{
     if(!novoPorteiroNome.trim()){ setMsg('Digite o nome do porteiro / atendente'); return }
     const novo = { id: Date.now(), nome: novoPorteiroNome.trim(), cargo: novoPorteiroCargo, whats: novoPorteiroWhats.trim() }
@@ -204,11 +233,13 @@ export default function Portaria(props){
     setDados({...dados, moradores:[...(dados.moradores||[]), m], ruas: (dados.ruas||[]).includes(ruaRapido.trim()) ? dados.ruas : [...(dados.ruas||[]), ruaRapido.trim()] }); setMoradorSel(m); setBusca(m.nome+' - '+m.endereco); setMostrarCadastroRapido(false); setNomeRapido(''); setWhatsRapido(''); setRuaRapido(''); setCasaRapido(''); setMsg('Morador '+m.nome+' cadastrado na hora e já selecionado')
   }
   const limparLinkVelho=(texto)=>{ let t = String(texto||''); t = t.replace(/https?:\/\/[^\s]+/g, (url)=>{ if(url.includes('sistemaaressaca')) return linkMorador; if(url===linkMorador) return url; if(url.includes('vercel.app') || url.includes('localhost')) return linkMorador; return url }); t = t.replace(/sistemaaressaca[^\s]*/gi, linkMorador); return t }
-  const montarMensagemWhats=(encomenda)=>{ let texto = limparLinkVelho(dados.config.mensagem); texto = texto.replace('[Nome]', encomenda.morador); texto = texto.replace('[Empresa]', encomenda.empresa); texto = texto.replace('[Casa]', encomenda.casa); texto = texto.replace('[CodigoArm]', encomenda.codigoArm); texto = texto.replace('[Codigo]', encomenda.cod); texto = texto.replace('[Inicio]', dados.config.horarioInicio); texto = texto.replace('[Fim]', dados.config.horarioFim); texto = texto.replace('[PalavraChave]', encomenda.palavraChave||''); texto = texto.replace('[Link]', linkMorador); texto = limparLinkVelho(texto); return texto }
+  const montarMensagemWhats=(encomenda)=>{ let texto = limparLinkVelho(dados.config.mensagem); texto = texto.replace('[Nome]', encomenda.morador); texto = texto.replace('[Empresa]', encomenda.empresa); texto = texto.replace('[Casa]', encomenda.casa); texto = texto.replace('[CodigoArm]', encomenda.local==='armario' ? `Armário ${encomenda.portinha} - Código ${encomenda.codigoArmario} (Armazenamento ${encomenda.codigoArm})` : encomenda.codigoArm); texto = texto.replace('[Codigo]', encomenda.cod); texto = texto.replace('[Inicio]', dados.config.horarioInicio); texto = texto.replace('[Fim]', dados.config.horarioFim); texto = texto.replace('[PalavraChave]', encomenda.palavraChave||''); texto = texto.replace('[Link]', linkMorador); texto = limparLinkVelho(texto); return texto }
   const enviarWhatsApp=(encomenda)=>{ if(!encomenda){ setMsg('Salve a encomenda primeiro'); return } const morador = (dados.moradores||[]).find(m=>m.nome===encomenda.morador); const numero = (morador?.whats || moradorSel?.whats || '').replace(/\D/g,''); if(!numero){ setMsg('Morador sem WhatsApp cadastrado.'); return } window.open('https://wa.me/55'+numero+'?text='+encodeURIComponent(montarMensagemWhats(encomenda)), '_blank'); setMsg('WhatsApp aberto para '+encomenda.morador+' • '+encomenda.codigoArm); const atualizada={...encomenda, dataAviso:new Date().toISOString()}; if(props.onAtualizarEncomenda) props.onAtualizarEncomenda(encomenda.id, atualizada); else setDados({...dados, encomendas:(dados.encomendas||[]).map(x=>x.id===encomenda.id?atualizada:x)}) }
   const enviarWhatsAppEntrega=(e)=>{ const morador=(dados.moradores||[]).find(m=>m.nome===e.morador); const fone=(morador?.whats||e.whats||'').replace(/\D/g,''); const texto=`Olá ${e.morador}, sua encomenda ${e.codigoArm} foi retirada! Quem recebeu: ${e.quemRetirou} (${e.relacaoRetirada}) • Retirado em ${e.dataRetirou} às ${e.horaRetirou} • Modo: ${MODO_LABEL[e.modoEntrega]||''} • Porteiro: ${e.porteiroEntrega||''} • ${linkMorador}`; if(fone) window.open('https://wa.me/55'+fone+'?text='+encodeURIComponent(texto),'_blank'); else setMsg('Morador sem WhatsApp.'); setEntregaConfirmada(null) }
   const enviarWhatsAcumulado=()=>{ if(acumuladas.length===0){ setMsg('Nenhuma encomenda acumulada.'); return } const porMorador = {}; acumuladas.forEach(e=>{ if(!porMorador[e.morador]) porMorador[e.morador]=[]; porMorador[e.morador].push(e) }); Object.keys(porMorador).forEach(nome=>{ const lista = porMorador[nome]; const morador = (dados.moradores||[]).find(m=>m.nome===nome); const numero = (morador?.whats||'').replace(/\D/g,''); if(!numero) return; let texto = `Olá ${nome}, chegaram ${lista.length} encomendas pra você no ${dados.associacao}:\n`; lista.forEach(e=>{ texto += `\n• ${e.codigoArm} - ${e.empresa} - ${e.tipo} ${e.tamanho} - Rastreio ${e.cod}` }); texto += `\n\nRetirada das ${dados.config.horarioInicio} às ${dados.config.horarioFim} • ${linkMorador}`; window.open('https://wa.me/55'+numero+'?text='+encodeURIComponent(texto), '_blank') }); setMsg('WhatsApp acumulado aberto - 1 mensagem por morador'); setAcumuladas([]); setAcumularAtivo(false) }
   const salvar=(semFoto=false)=>{
+    if(Object.keys(campoFaltando).length>0){ setMsg('⚠️ Completa os campos piscando em amarelo antes de salvar'); return }
+    const localFinal = localGuardar; const portFinal = localFinal==='armario'?portinha:''; const codArmarioFinal = localFinal==='armario' ? (codigoArmario || gerarCodigoArmario()) : '';
     if(!codigo.trim()){ setMsg('Digite ou escaneie o código de rastreio'); return }
     if(!moradorSel){ setMsg('Busque e selecione o morador'); setMostrarCadastroRapido(true); return }
     const emp=empresa==='Outra - digitar' ? (empresaOutra || 'Outra') : empresa
@@ -217,10 +248,10 @@ export default function Portaria(props){
     let fotoFinal = foto; let semFotoFlag = false
     if(!foto || semFoto){ fotoFinal = gerarFotoComCodigo(codArmFinal, moradorSel.nome, moradorSel.casa); semFotoFlag = true }
     const agora = new Date()
-    const nova={ id:Date.now(), casa:moradorSel.casa, morador:moradorSel.nome, endereco:moradorSel.endereco, empresa:emp, cod:codigo, tipo:tipoArm, tamanho, codigoArm:codArmFinal, prefixo, status:'aguardando', horaChegada:agora.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}), foto:fotoFinal, semFoto:semFotoFlag, palavraChave:gerarPalavraChave(), data:agora.toISOString(), dataCadastro:agora.toISOString(), dataChegada:agora.toISOString(), porteiroRecebeu:(porteiros[0]?.nome || dados.porteiro || 'Porteiro'), dataAviso:null }
+    const nova={ id:Date.now(), casa:moradorSel.casa, morador:moradorSel.nome, endereco:moradorSel.endereco, empresa:emp, cod:codigo, tipo:tipoArm, tamanho, codigoArm:codArmFinal, prefixo, status:'aguardando', horaChegada:agora.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}), foto:fotoFinal, semFoto:semFotoFlag, palavraChave:gerarPalavraChave(), local:localFinal, portinha:portFinal, codigoArmario:codArmarioFinal, data:agora.toISOString(), dataCadastro:agora.toISOString(), dataChegada:agora.toISOString(), porteiroRecebeu:(porteiros[0]?.nome || dados.porteiro || 'Porteiro'), dataAviso:null }
     if(props.onAdicionarEncomenda) props.onAdicionarEncomenda(nova); else setDados({...dados, encomendas:[...(dados.encomendas||[]), nova]})
     if(acumularAtivo){ setAcumuladas([...acumuladas, nova]) }
-    setCadastroConfirmado(nova); setCodigo(''); setBusca(''); setMoradorSel(null); setFoto(''); setCodigoArm('')
+    setCadastroConfirmado(nova); setCampoFaltando({}); setCodigoArmario(''); setLocalGuardar('portaria'); setCodigo(''); setBusca(''); setMoradorSel(null); setFoto(''); setCodigoArm('')
   }
   const abrirEntrega=(e)=>{ if(e.status==='entregue'){ setMsg('Essa encomenda já foi entregue para '+ (e.quemRetirou||'') +' às '+ (e.horaRetirou||'')); return } setEntregaAlvo(e); setQuemRetirou(e.morador); setRelacaoRetirada('Próprio morador'); setDocRetirada(''); setPorteiroEntrega(porteiros[0]?.nome || dados.porteiro || ''); setPorteiroOutro(''); setConfereCodigo(false); setConfereDoc(false); setModoEntrega('codigo'); setPalavraDigitada(''); setFotoAssinatura(''); setConfirmaJustica(false) }
   const entregar=(e)=>{ if(e) abrirEntrega(e) }
@@ -404,7 +435,7 @@ export default function Portaria(props){
   .btn-primary{ background:#1e5eff !important; color:#fff !important; }
   .item{ border:1px solid ${escuro?'#333':'#e2e8f0'} !important; }
   .card{ border:1px solid ${escuro?'#333':'#e2e8f0'} !important; box-shadow:0 1px 3px rgba(0,0,0,0.06); }
-  @keyframes piscarChat{ 0%,100%{ opacity:1 } 50%{ opacity:0.35 } }
+  @keyframes piscaCampo{0%,100%{box-shadow:0 0 0 2px #facc15}50%{box-shadow:0 0 0 5px #fef08a;background:#fef9c3}} .campo-faltando{animation:piscaCampo 0.8s infinite;border:2px solid #facc15 !important;background:#fef9c3 !important;color:#111 !important} @keyframes piscarChat{ 0%,100%{ opacity:1 } 50%{ opacity:0.35 } }
   .chat-piscando{ animation:piscarChat 1s infinite; }
   .mobile-nav{ display:flex; gap:4px; overflow-x:auto; padding:8px 8px calc(8px + env(safe-area-inset-bottom)); position:fixed; bottom:0; left:0; right:0; z-index:60; background:${escuro?'#111':'#fff'}; border-top:1px solid ${escuro?'#333':'#e2e8f0'}; scrollbar-width:none; }
   .mobile-nav::-webkit-scrollbar{ display:none; }
@@ -478,7 +509,7 @@ export default function Portaria(props){
           <div className="card" style={{background:C.card, color:C.texto, border:'1px solid '+C.borda}}>
             <h2 style={{marginTop:0}}>📦 Nova encomenda <span style={{float:'right',fontSize:13,color:C.sub}}>{new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</span></h2>
             <label>Código de rastreio (ou escaneie) — primeiro passo</label>
-            <div style={{display:'flex',gap:8}}><input style={inputSt} value={codigo} onChange={e=>setCodigo(e.target.value)} placeholder="Código / código de rastreio" /><button className="btn-small" style={{background:'#ff2d9e',marginTop:6}} onClick={()=>{ setCodigo('BR'+Math.floor(100000+Math.random()*900000)); setMsg('Código lido pela câmera / leitor') }}>📷</button></div>
+            <div style={{display:'flex',gap:8}}><input style={inputSt} value={codigo} onChange={e=>{setCodigo(e.target.value); setCampoFaltando(f=>({...f, rastreio: !e.target.value}))}} className={campoFaltando.rastreio?'campo-faltando':''} placeholder="Código / código de rastreio" /><button className="btn-small" style={{background:'#ff2d9e',marginTop:6}} onClick={()=>{ setCodigo('BR'+Math.floor(100000+Math.random()*900000)); setMsg('Código lido pela câmera / leitor') }}>📷</button></div>
             <p style={{color:C.sub,fontSize:13}}>Envelope / Carta / Talão só entra com rastreio.</p>
             <label>Buscar morador, endereço ou apto</label>
             <input style={inputSt} value={busca} onChange={e=>{ setBusca(e.target.value); setMoradorSel(null); setMostrarCadastroRapido(false) }} placeholder="Nome do morador, endereço ou nº do apto" />
@@ -495,9 +526,16 @@ export default function Portaria(props){
             <div style={{display:'flex',gap:8,marginTop:6}}>{['P','M','G'].map(t=>(<button key={t} className={tamanho===t?'chip ativo':'chip'} onClick={()=>trocarTamanho(t)}>{t==='P'?'P - Pequeno':t==='M'?'M - Médio':'G - Grande'}</button>))}</div>
             <div style={{background:corTipo(tipoArm),padding:'10px 14px',borderRadius:12,marginTop:14,textAlign:'center',color:'#fff',maxWidth:420}}><div style={{fontSize:11,letterSpacing:1,opacity:0.9}}>CÓDIGO DE ARMAZENAMENTO</div><div style={{fontSize:22,fontWeight:900}}>{codigoArm || gerarCodigoArm(tipoArm, tamanho)}</div><div style={{fontSize:12}}>{tipoArm} • Tamanho {tamanho} • Próximo da fila</div></div>
             <label>Foto da encomenda — opcional agora</label>
-            <input type="file" accept="image/*" capture="environment" onChange={e=>{ if(e.target.files[0]) lerFotoArquivo(e.target.files[0], (base64)=>setFoto(base64)) }} />
-            <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><label className="btn-small" style={{cursor:'pointer',display:'inline-block'}}>📷 Tirar foto<input type="file" accept="image/*" capture="environment" style={{display:'none'}} onChange={e=>{ if(e.target.files[0]) lerFotoArquivo(e.target.files[0], (b)=>setFoto(b)) }} /></label><button className="btn-small" onClick={()=>setMsg('Selecione o arquivo da foto')}>📁 Selecionar arquivo</button>{foto && <button className="btn-small" style={{background:'#ff4444'}} onClick={()=>{ setFoto(''); setMsg('Foto removida') }}>🗑 Remover foto</button>}</div>
+            <input type="file" accept="image/*" capture="environment" onChange={e=>{ if(e.target.files[0]) lerFotoArquivo(e.target.files[0], (base64)=>aoFotoIA(base64)) }} />
+            <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><label className="btn-small" style={{cursor:'pointer',display:'inline-block'}}>📷 Tirar foto<input type="file" accept="image/*" capture="environment" style={{display:'none'}} onChange={e=>{ if(e.target.files[0]) lerFotoArquivo(e.target.files[0], (b)=>aoFotoIA(b)) }} /></label><button className="btn-small" onClick={()=>setMsg('Selecione o arquivo da foto')}>📁 Selecionar arquivo</button>{foto && <button className="btn-small" style={{background:'#ff4444'}} onClick={()=>{ setFoto(''); setMsg('Foto removida') }}>🗑 Remover foto</button>}</div>
             {foto ? (<img src={foto} alt="" onClick={()=>setFotoAmpliada({codigoArm: codigoArm || 'Prévia', morador: moradorSel ? moradorSel.nome : '', empresa: empresa, tipo: tipoArm, tamanho, cod: codigo, foto})} style={{width:160,height:160,objectFit:'cover',borderRadius:12,marginTop:10,cursor:'pointer',display:'block'}} />) : (<div style={{background:corTipo(tipoArm),padding:12,borderRadius:12,marginTop:10,textAlign:'center',color:'#fff',maxWidth:420}}><div style={{fontSize:11,letterSpacing:1,opacity:0.9}}>PRÉVIA SEM FOTO:</div><div style={{fontSize:28,fontWeight:900}}>{codigoArm || gerarCodigoArm(tipoArm, tamanho)}</div><div style={{fontSize:13}}>{moradorSel ? moradorSel.nome+' • Casa '+moradorSel.casa : 'Selecione o morador'}</div></div>)}
+            {iaMsg && <p style={{background:'#fef9c3',color:'#111',padding:10,borderRadius:10,fontSize:13}}>{iaMsg} {lendoIA && '⏳'}</p>}
+            <label>Onde vai ficar? — Portaria ou Armário</label>
+            <div style={{display:'flex',gap:8,marginTop:6,flexWrap:'wrap'}}>
+              <button type="button" className={localGuardar==='portaria'?'chip ativo':'chip'} onClick={()=>setLocalGuardar('portaria')}>🏠 Na Portaria</button>
+              <button type="button" className={localGuardar==='armario'?'chip ativo':'chip'} onClick={()=>{setLocalGuardar('armario'); if(!codigoArmario) setCodigoArmario(gerarCodigoArmario())}}>📦 No Armário</button>
+            </div>
+            {localGuardar==='armario' && (<div style={{background:'#eef2ff',padding:12,borderRadius:12,marginTop:10}}><label>Portinha do armário</label><div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:6}}>{['01','02','03','04','05'].map(pp=>(<button key={pp} type="button" className={portinha===pp?'chip ativo':'chip'} onClick={()=>escolherArmario(pp)}>Porta {pp}</button>))}</div><p style={{fontSize:13,margin:'8px 0 0'}}>Código do armário: <b style={{fontSize:18}}>{codigoArmario || '— clique numa portinha —'}</b> — vai no WhatsApp do morador</p></div>)}
             <button className="btn-primary" onClick={()=>salvar(false)}>Salvar encomenda • {codigoArm || gerarCodigoArm(tipoArm, tamanho)}</button>
             <button className="btn-ghost" style={{width:'100%',marginTop:10}} onClick={()=>salvar(true)}>Salvar sem foto</button>
             <div className="grid3" style={{marginTop:14}}><button className="btn-ghost" onClick={()=>{ setAcumularAtivo(false); setMsg('Modo envio imediato') }}>📲 Enviar na hora</button><button className="btn-ghost" onClick={()=>{ setAcumularAtivo(true); setMsg('Modo acumular ligado') }}>📦 Acumular e mandar 1 só</button><button className="btn-ghost" onClick={()=>{ setAcumularAtivo(false); setAcumuladas([]); setMsg('Envio cancelado') }}>❌ Cancelar envio</button></div>
